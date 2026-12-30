@@ -61,7 +61,7 @@ if (-not $up -and (Test-Path $wrapperDir)) {
 
 $procs.Id | Set-Content logs\pids.txt
 $uiOk = $false
-for ($i = 0; $i -lt 30; $i++) {
+for ($i = 0; $i -lt 60; $i++) {
     Start-Sleep 1
     try {
         Invoke-WebRequest http://localhost:3001 -UseBasicParsing -TimeoutSec 2 | Out-Null
@@ -72,5 +72,5 @@ for ($i = 0; $i -lt 30; $i++) {
 if ($uiOk) {
     Write-Host 'Started. UI: http://localhost:3001  API docs: http://localhost:5055/docs'
 } else {
-    Write-Warning 'UI did not respond on http://localhost:3001 within 30s. Check logs\frontend.err and logs\api.err.'
+    Write-Warning 'UI did not respond on http://localhost:3001 within 60s. Check logs\frontend.err and logs\api.err.'
 }
