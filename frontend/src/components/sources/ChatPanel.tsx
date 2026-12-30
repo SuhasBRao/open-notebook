@@ -7,7 +7,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
-import { Bot, User, Square, Loader2, FileText, Lightbulb, StickyNote, Clock, MessageSquarePlus } from 'lucide-react'
+import { Bot, User, Square, Loader2, FileText, Lightbulb, StickyNote, Clock, MessageSquarePlus, Mic, MicOff } from 'lucide-react'
 import { SendDirectional } from '@/components/ui/directional-icons'
 import { MarkdownRenderer } from '@/components/ui/markdown-renderer'
 import {
@@ -24,6 +24,7 @@ import { useModalManager } from '@/lib/hooks/use-modal-manager'
 import { toast } from 'sonner'
 import { useTranslation } from '@/lib/hooks/use-translation'
 import { useModelDefaults } from '@/lib/hooks/use-models'
+import { useVoiceChat, speakableText } from '@/lib/hooks/use-voice-chat'
 
 interface NotebookContextStats {
   sourcesInsights: number
@@ -254,6 +255,7 @@ export function ChatPanel({
           isStreaming={isStreaming}
           modelOverride={modelOverride}
           onModelChange={onModelChange}
+          messages={messages}
         />
       </CardContent>
     </Card>
@@ -271,6 +273,8 @@ interface ChatComposerProps {
   isStreaming: boolean
   modelOverride?: string
   onModelChange?: (model?: string) => void
+  /** Chat history, used to read the newest answer aloud in voice mode. */
+  messages?: SourceChatMessage[]
 }
 
 function ChatComposer({
@@ -278,7 +282,8 @@ function ChatComposer({
   onStop,
   isStreaming,
   modelOverride,
-  onModelChange
+  onModelChange,
+  messages = []
 }: ChatComposerProps) {
   const { t } = useTranslation()
   const chatInputId = useId()
@@ -288,6 +293,23 @@ function ChatComposer({
   // only fail, so don't offer it (Ask does the same). Unknown while loading.
   const { data: modelDefaults } = useModelDefaults()
   const noChatModel = !modelOverride && !!modelDefaults && !modelDefaults.default_chat_model
+
+  const voice = useVoiceChat({
+    onTranscript: (text) => onSendMessage(text, modelOverride),
+    onError: (m) => toast.error(m),
+  })
+  const voiceActive = voice.state !== 'off'
+  const wasStreaming = useRef(false)
+  const lastAnswer = messages[messages.length - 1]
+  useEffect(() => {
+    if (wasStreaming.current && !isStreaming && voice.state === 'thinking') {
+      const text = lastAnswer?.type === 'ai' ? speakableText(lastAnswer.content) : ''
+      if (text) void voice.speak(text)
+      else voice.resumeListening()
+    }
+    wasStreaming.current = isStreaming
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isStreaming])
 
   const handleSend = async () => {
     const message = input.trim()
@@ -337,7 +359,25 @@ function ChatComposer({
         <p className="text-xs text-muted-foreground" role="status">{t('chat.noChatModel')}</p>
       )}
 
+      {voiceActive && (
+        <p className="text-xs text-muted-foreground" role="status">
+          {{ listening: 'Listening… just speak', hearing: 'Hearing you…', transcribing: 'Transcribing…', thinking: 'Thinking…', speaking: 'Speaking — talk to interrupt', off: '' }[voice.state]}
+        </p>
+      )}
+
       <div className="flex gap-2 items-end min-w-0">
+        <Button
+          type="button"
+          size="icon"
+          variant={voiceActive ? 'default' : 'outline'}
+          className="h-[40px] w-[40px] flex-shrink-0"
+          onClick={() => (voiceActive ? voice.stop() : void voice.start())}
+          aria-pressed={voiceActive}
+          aria-label={voiceActive ? 'Stop voice conversation' : 'Start voice conversation'}
+          title={voiceActive ? 'Stop voice conversation' : 'Start voice conversation'}
+        >
+          {voiceActive ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+        </Button>
         <Textarea
           id={chatInputId}
           name="chat-message"

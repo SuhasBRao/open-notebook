@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
+﻿import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ChatPanel } from './ChatPanel'
 
@@ -76,7 +76,7 @@ describe('ChatPanel composer', () => {
     const textarea = getTextarea()
     fireEvent.change(textarea, { target: { value: '  hello world  ' } })
 
-    const sendButton = screen.getByRole('button')
+    const sendButton = screen.getByRole('button', { name: /send/i })
     fireEvent.click(sendButton)
 
     expect(onSendMessage).toHaveBeenCalledTimes(1)
@@ -99,7 +99,7 @@ describe('ChatPanel composer', () => {
 
     const textarea = getTextarea()
     fireEvent.change(textarea, { target: { value: 'hello world' } })
-    fireEvent.click(screen.getByRole('button'))
+    fireEvent.click(screen.getByRole('button', { name: /send/i }))
 
     expect(textarea.value).toBe('')
     await waitFor(() => expect(textarea.value).toBe('hello world'))
@@ -121,7 +121,7 @@ describe('ChatPanel composer', () => {
 
     const textarea = getTextarea()
     fireEvent.change(textarea, { target: { value: 'first message' } })
-    fireEvent.click(screen.getByRole('button'))
+    fireEvent.click(screen.getByRole('button', { name: /send/i }))
     fireEvent.change(textarea, { target: { value: 'typed while pending' } })
     await act(async () => finishSend(false))
 
@@ -188,7 +188,7 @@ describe('ChatPanel composer', () => {
 
     const textarea = getTextarea()
     // The input stays editable so the next question can be typed ahead, but
-    // the Enter press is ignored until the turn ends — nothing is queued.
+    // the Enter press is ignored until the turn ends â€” nothing is queued.
     expect(textarea.disabled).toBe(false)
     fireEvent.change(textarea, { target: { value: 'next question' } })
     fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true })

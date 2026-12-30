@@ -24,9 +24,9 @@ embeddings -> shim -> Sarvam EmbeddingGemma 2 (fallback: Ollama nomic-embed-text
 3. Git-ignored `.env` (see `.env.example`) plus `COPILOT_WRAPPER_API_KEY` (the wrapper's own key) and optionally `COPILOT_WRAPPER_BASE_URL`.
 4. Set `SARVAM_API_KEY` as a user/system environment variable (or in `.env`). Never commit it.
 5. `.\scripts\local-start.ps1` starts the API, worker, frontend, shim and (if down) the wrapper. `.\scripts\local-stop.ps1` stops them. Logs: `logs\`.
-6. In Manage > Models, add an `openai_compatible` credential with base URL `http://127.0.0.1:3200/v1` for language, STT (`saaras:v4`) and TTS (`bulbul:v3`) models, and an embedding model `embeddinggemma-2` on the same credential (or the Ollama fallback).
+6. In Manage > Models, add an `openai_compatible` credential with base URL `http://127.0.0.1:3200/v1` for language, STT (`saaras:v4`) and TTS (`bulbul:v4-flash`, default speaker `shubh_en_narration`; v3 uses speaker `shubh`, so set `SARVAM_TTS_SPEAKER` if you switch) models, and an embedding model `embeddinggemma-2` on the same credential (or the Ollama fallback).
 
-Optional shim variables: `SARVAM_STT_MODEL`, `SARVAM_TTS_MODEL`, `SARVAM_TTS_LANGUAGE` (default `en-IN`), `SARVAM_TTS_SPEAKER` (default `shubh`).
+Optional shim variables: `SARVAM_STT_MODEL`, `SARVAM_TTS_MODEL`, `SARVAM_TTS_LANGUAGE` (default `en-IN`), `SARVAM_TTS_SPEAKER` (default `shubh_en_narration`, valid for `bulbul:v4-flash`).
 
 ## Limitations
 
@@ -34,3 +34,12 @@ Optional shim variables: `SARVAM_STT_MODEL`, `SARVAM_TTS_MODEL`, `SARVAM_TTS_LAN
 - OpenAI voice names map to the default Sarvam speaker; set a Sarvam speaker name as the voice to override. Podcast TTS is one language per run.
 - The wrapper serves one request at a time and does not stream token by token.
 
+## Voice conversation in the chat box
+
+The chat composer has a microphone button. Click it to start a hands-free loop: speak, pause (about 1.1 s of silence ends your turn), the clip is transcribed with the default speech-to-text model, sent as a normal chat message (same sources, context and citations as typed chat), and the answer is read aloud with the default text-to-speech model, sentence by sentence so playback starts after the first sentence. Speaking while it talks interrupts it (barge-in). Click the button again to end voice mode. Typed chat is unchanged.
+
+It uses two API routes, `POST /api/voice/transcribe` and `POST /api/voice/speak`, which call whatever STT/TTS defaults are set in Manage > Models. Capture, VAD and sentence-chunked playback live in `frontend/src/lib/hooks/use-voice-chat.ts` (the silence-based end-of-turn and sentence-chunked playback ideas follow OpenUltron's voice chat).
+
+Realistic latency per turn: STT ~1-3 s, chat answer (non-streaming wrapper) several seconds to tens of seconds, then ~1-3 s to the first spoken sentence. Use headphones, or expect the mic to hear the speakers (echo cancellation is requested but not perfect). Browsers need `http://localhost` (or HTTPS) for microphone access.
+
+TinyASR (local STT) is not integrated: it needs a Rust toolchain, which is not installed here. Sarvam STT is the only STT backend for now.

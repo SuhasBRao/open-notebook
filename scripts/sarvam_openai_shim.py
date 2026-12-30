@@ -1,4 +1,4 @@
-"""Local OpenAI-compatible shim for Open Notebook.
+﻿"""Local OpenAI-compatible shim for Open Notebook.
 
 * /v1/chat/completions, /v1/models -> the local Copilot OpenAI wrapper. Unsupported
   sampling/token parameters that Open Notebook always sends (temperature,
@@ -11,8 +11,8 @@ Configuration (environment, normally from the git-ignored .env):
   COPILOT_WRAPPER_BASE_URL  default http://127.0.0.1:3100/v1
   COPILOT_WRAPPER_API_KEY   wrapper-only key
   SARVAM_API_KEY            required only for the audio routes
-  SARVAM_STT_MODEL (saaras:v4), SARVAM_TTS_MODEL (bulbul:v3),
-  SARVAM_TTS_LANGUAGE (en-IN), SARVAM_TTS_SPEAKER (shubh),
+  SARVAM_STT_MODEL (saaras:v4), SARVAM_TTS_MODEL (bulbul:v4-flash),
+  SARVAM_TTS_LANGUAGE (en-IN), SARVAM_TTS_SPEAKER (shubh_en_narration),
   SARVAM_EMBED_MODEL (embeddinggemma-2), SARVAM_EMBED_PREFIX (auto|query|document|none)
 Run: python scripts/sarvam_openai_shim.py   (listens on 127.0.0.1:3200)
 """
@@ -162,7 +162,7 @@ async def speech(request: Request):
     body = await request.json()
     speaker = body.get("voice")
     if not speaker or speaker in {"alloy", "echo", "fable", "onyx", "nova", "shimmer"}:
-        speaker = os.getenv("SARVAM_TTS_SPEAKER", "shubh")
+        speaker = os.getenv("SARVAM_TTS_SPEAKER", "shubh_en_narration")
     audio = b""
     async with httpx.AsyncClient(timeout=300) as c:
         for part in _chunks(body.get("input", "")):
@@ -170,7 +170,7 @@ async def speech(request: Request):
                 "text": part,
                 "language_code": os.getenv("SARVAM_TTS_LANGUAGE", "en-IN"),
                 "speaker": speaker,
-                "model": os.getenv("SARVAM_TTS_MODEL", "bulbul:v3"),
+                "model": os.getenv("SARVAM_TTS_MODEL", "bulbul:v4-flash"),
                 "output_audio_codec": "mp3",
             }
             r = await c.post(f"{SARVAM_URL}/text-to-speech", headers=headers, json=payload)
