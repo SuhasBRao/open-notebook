@@ -1,0 +1,33 @@
+# Local Copilot wrapper + Sarvam (Windows)
+
+Runs Open Notebook from source with chat served by a local Copilot OpenAI wrapper and speech by Sarvam.
+
+```
+UI :3001 -> API :5055 -> SurrealDB :8000
+                  \-> shim :3200 -> Copilot wrapper :3100  (chat)
+                                 \-> api.sarvam.ai          (STT / TTS)
+embeddings -> Ollama (nomic-embed-text)
+```
+
+## Why a shim
+
+- The wrapper rejects `temperature` / `max_completion_tokens`, which Open Notebook always sends; the shim strips them.
+- Esperanto has no native Sarvam provider; Sarvam is reached through its `openai_compatible` STT/TTS mode (`/v1/audio/transcriptions`, `/v1/audio/speech`), which the shim translates.
+- The wrapper has no `/v1/embeddings`, so embeddings use a local Ollama model: `ollama pull nomic-embed-text`.
+
+## Setup
+
+1. SurrealDB: `docker run -d --name on-surrealdb --user root --restart unless-stopped -p 127.0.0.1:8000:8000 -v on_surreal:/mydata surrealdb/surrealdb:v2 start --user root --pass root rocksdb:/mydata/db.db`
+2. `uv sync` and `npm install` (in `frontend/`).
+3. Git-ignored `.env` (see `.env.example`) plus `COPILOT_WRAPPER_API_KEY` (the wrapper's own key) and optionally `COPILOT_WRAPPER_BASE_URL`.
+4. Set `SARVAM_API_KEY` as a user/system environment variable (or in `.env`). Never commit it.
+5. `.\scripts\local-start.ps1` starts the API, worker, frontend, shim and (if down) the wrapper. `.\scripts\local-stop.ps1` stops them. Logs: `logs\`.
+6. In Manage > Models, add an `openai_compatible` credential with base URL `http://127.0.0.1:3200/v1` for language, STT (`saaras:v4`) and TTS (`bulbul:v3`) models, and an Ollama credential for `nomic-embed-text`.
+
+Optional shim variables: `SARVAM_STT_MODEL`, `SARVAM_TTS_MODEL`, `SARVAM_TTS_LANGUAGE` (default `en-IN`), `SARVAM_TTS_SPEAKER` (default `shubh`).
+
+## Limitations
+
+- Sarvam REST STT accepts 30 s per request; only WAV input is split automatically. Longer non-WAV audio needs Sarvam's batch API (not implemented).
+- OpenAI voice names map to the default Sarvam speaker; set a Sarvam speaker name as the voice to override. Podcast TTS is one language per run.
+- The wrapper serves one request at a time and does not stream token by token.
