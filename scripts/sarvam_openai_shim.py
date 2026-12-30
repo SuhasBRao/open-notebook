@@ -1,4 +1,4 @@
-﻿"""Local OpenAI-compatible shim for Open Notebook.
+"""Local OpenAI-compatible shim for Open Notebook.
 
 * /v1/chat/completions, /v1/models -> the local Copilot OpenAI wrapper. Unsupported
   sampling/token parameters that Open Notebook always sends (temperature,
@@ -27,7 +27,9 @@ import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-WRAPPER_URL = os.getenv("COPILOT_WRAPPER_BASE_URL", "http://127.0.0.1:3100/v1").rstrip("/")
+WRAPPER_URL = os.getenv("COPILOT_WRAPPER_BASE_URL", "http://127.0.0.1:3100/v1").rstrip(
+    "/"
+)
 SARVAM_URL = "https://api.sarvam.ai"
 ALLOWED_CHAT_KEYS = {
     "model",
@@ -53,7 +55,9 @@ def _wrapper_headers() -> dict[str, str]:
 def _sarvam_headers() -> dict[str, str]:
     key = os.getenv("SARVAM_API_KEY")
     if not key:
-        raise HTTPException(500, "SARVAM_API_KEY is not set in the shim's environment (.env)")
+        raise HTTPException(
+            500, "SARVAM_API_KEY is not set in the shim's environment (.env)"
+        )
     return {"api-subscription-key": key}
 
 
@@ -132,8 +136,16 @@ async def transcribe(
     texts = []
     async with httpx.AsyncClient(timeout=300) as c:
         for i, clip in enumerate(clips):
-            files = {"file": (file.filename or f"clip{i}.wav", clip, file.content_type or "audio/wav")}
-            r = await c.post(f"{SARVAM_URL}/speech-to-text", headers=headers, data=form, files=files)
+            files = {
+                "file": (
+                    file.filename or f"clip{i}.wav",
+                    clip,
+                    file.content_type or "audio/wav",
+                )
+            }
+            r = await c.post(
+                f"{SARVAM_URL}/speech-to-text", headers=headers, data=form, files=files
+            )
             if r.status_code != 200:
                 raise HTTPException(r.status_code, f"Sarvam STT error: {r.text[:500]}")
             texts.append(r.json().get("transcript", ""))
@@ -161,6 +173,9 @@ async def speech(request: Request):
     headers = _sarvam_headers() | {"Content-Type": "application/json"}
     body = await request.json()
     speaker = body.get("voice")
+    lang = os.getenv("SARVAM_TTS_LANGUAGE", "en-IN")
+    if speaker and "@" in speaker:
+        speaker, lang = speaker.split("@", 1)
     if not speaker or speaker in {"alloy", "echo", "fable", "onyx", "nova", "shimmer"}:
         speaker = os.getenv("SARVAM_TTS_SPEAKER", "shubh_en_narration")
     audio = b""
@@ -168,12 +183,14 @@ async def speech(request: Request):
         for part in _chunks(body.get("input", "")):
             payload = {
                 "text": part,
-                "language_code": os.getenv("SARVAM_TTS_LANGUAGE", "en-IN"),
+                "language_code": lang,
                 "speaker": speaker,
                 "model": os.getenv("SARVAM_TTS_MODEL", "bulbul:v4-flash"),
                 "output_audio_codec": "mp3",
             }
-            r = await c.post(f"{SARVAM_URL}/text-to-speech", headers=headers, json=payload)
+            r = await c.post(
+                f"{SARVAM_URL}/text-to-speech", headers=headers, json=payload
+            )
             if r.status_code != 200:
                 raise HTTPException(r.status_code, f"Sarvam TTS error: {r.text[:500]}")
             audio += b"".join(base64.b64decode(a) for a in r.json()["audios"])

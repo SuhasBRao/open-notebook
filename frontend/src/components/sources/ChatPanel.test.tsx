@@ -304,3 +304,38 @@ describe('ChatPanel new chat button', () => {
       .toHaveAttribute('aria-label', 'chat.sessions')
   })
 })
+
+describe('ChatPanel voice settings', () => {
+  beforeEach(() => {
+    window.HTMLElement.prototype.scrollIntoView = vi.fn()
+    window.localStorage.clear()
+  })
+
+  it('defaults to browser voice and switches to Sarvam voice/language pickers with persistence', () => {
+    render(
+      <ChatPanel
+        messages={[]}
+        isStreaming={false}
+        contextIndicators={null}
+        onSendMessage={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Voice settings' }))
+    const ttsSelect = screen.getByLabelText('Voice engine') as HTMLSelectElement
+    expect(ttsSelect.value).toBe('browser')
+    expect(screen.getByLabelText('Browser voice')).toBeInTheDocument()
+
+    fireEvent.change(ttsSelect, { target: { value: 'sarvam' } })
+    const sarvamVoice = screen.getByLabelText('Sarvam voice') as HTMLSelectElement
+    const sarvamLang = screen.getByLabelText('Sarvam language') as HTMLSelectElement
+    fireEvent.change(sarvamVoice, { target: { value: 'simran_en_conversation' } })
+    fireEvent.change(sarvamLang, { target: { value: 'hi-IN' } })
+
+    const saved = JSON.parse(window.localStorage.getItem('open-notebook.voice-prefs') || '{}')
+    expect(saved.ttsEngine).toBe('sarvam')
+    expect(saved.sarvamVoice).toBe('simran_en_conversation')
+    expect(saved.sarvamLanguage).toBe('hi-IN')
+  })
+})
+

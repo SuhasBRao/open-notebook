@@ -7,7 +7,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
-import { Bot, User, Square, Loader2, FileText, Lightbulb, StickyNote, Clock, MessageSquarePlus, Mic, MicOff } from 'lucide-react'
+import { Bot, User, Square, Loader2, FileText, Lightbulb, StickyNote, Clock, MessageSquarePlus, Mic, MicOff, SlidersHorizontal } from 'lucide-react'
 import { SendDirectional } from '@/components/ui/directional-icons'
 import { MarkdownRenderer } from '@/components/ui/markdown-renderer'
 import {
@@ -24,7 +24,13 @@ import { useModalManager } from '@/lib/hooks/use-modal-manager'
 import { toast } from 'sonner'
 import { useTranslation } from '@/lib/hooks/use-translation'
 import { useModelDefaults } from '@/lib/hooks/use-models'
-import { useVoiceChat, speakableText } from '@/lib/hooks/use-voice-chat'
+import {
+  useVoiceChat,
+  speakableText,
+  SARVAM_VOICES,
+  SARVAM_LANGUAGES,
+  type VoiceEngine,
+} from '@/lib/hooks/use-voice-chat'
 
 interface NotebookContextStats {
   sourcesInsights: number
@@ -298,7 +304,11 @@ function ChatComposer({
     onTranscript: (text) => onSendMessage(text, modelOverride),
     onError: (m) => toast.error(m),
   })
+  const [voiceSettingsOpen, setVoiceSettingsOpen] = useState(false)
   const voiceActive = voice.state !== 'off'
+  const sortedBrowserVoices = [...voice.browserVoices]
+    .filter((v) => /^en/i.test(v.lang))
+    .sort((a, b) => Number(/Natural/i.test(b.name)) - Number(/Natural/i.test(a.name)))
   const wasStreaming = useRef(false)
   const lastAnswer = messages[messages.length - 1]
   useEffect(() => {
@@ -362,7 +372,93 @@ function ChatComposer({
       {voiceActive && (
         <p className="text-xs text-muted-foreground" role="status">
           {{ listening: 'Listening… just speak', hearing: 'Hearing you…', transcribing: 'Transcribing…', thinking: 'Thinking…', speaking: 'Speaking — talk to interrupt', off: '' }[voice.state]}
+          {voice.effectiveStt === 'sarvam' && voice.prefs.sttEngine === 'browser' ? ' (Sarvam STT fallback)' : ''}
         </p>
+      )}
+
+      {voiceSettingsOpen && (
+        <div className="rounded-md border bg-muted/40 p-2.5 space-y-2 text-xs">
+          <div className="grid grid-cols-2 gap-2">
+            <label className="space-y-1">
+              <span className="text-muted-foreground block">Voice (TTS)</span>
+              <select
+                aria-label="Voice engine"
+                value={voice.prefs.ttsEngine}
+                onChange={(e) => voice.updatePrefs({ ttsEngine: e.target.value as VoiceEngine })}
+                className="w-full h-7 rounded border bg-background px-2 text-xs"
+              >
+                <option value="browser">Browser (free, native English)</option>
+                <option value="sarvam">Sarvam (Bulbul v4-flash)</option>
+              </select>
+            </label>
+            <label className="space-y-1">
+              <span className="text-muted-foreground block">Listening (STT)</span>
+              <select
+                aria-label="Listening engine"
+                value={voice.effectiveStt}
+                onChange={(e) => voice.updatePrefs({ sttEngine: e.target.value as VoiceEngine })}
+                className="w-full h-7 rounded border bg-background px-2 text-xs"
+              >
+                <option value="browser" disabled={!voice.browserSttSupported}>
+                  {voice.browserSttSupported ? 'Browser (free)' : 'Browser (unsupported)'}
+                </option>
+                <option value="sarvam">Sarvam (saaras:v4)</option>
+              </select>
+            </label>
+          </div>
+
+          {voice.prefs.ttsEngine === 'browser' ? (
+            <label className="space-y-1 block">
+              <span className="text-muted-foreground block">Browser voice</span>
+              <select
+                aria-label="Browser voice"
+                value={voice.prefs.browserVoice}
+                onChange={(e) => voice.updatePrefs({ browserVoice: e.target.value })}
+                className="w-full h-7 rounded border bg-background px-2 text-xs"
+              >
+                <option value="">Auto (best Edge Natural English)</option>
+                {sortedBrowserVoices.map((v) => (
+                  <option key={v.name} value={v.name}>
+                    {v.name.replace(/^Microsoft /, '')} · {v.lang}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1">
+                <span className="text-muted-foreground block">Sarvam voice</span>
+                <select
+                  aria-label="Sarvam voice"
+                  value={voice.prefs.sarvamVoice}
+                  onChange={(e) => voice.updatePrefs({ sarvamVoice: e.target.value })}
+                  className="w-full h-7 rounded border bg-background px-2 text-xs"
+                >
+                  {SARVAM_VOICES.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-muted-foreground block">Sarvam language</span>
+                <select
+                  aria-label="Sarvam language"
+                  value={voice.prefs.sarvamLanguage}
+                  onChange={(e) => voice.updatePrefs({ sarvamLanguage: e.target.value })}
+                  className="w-full h-7 rounded border bg-background px-2 text-xs"
+                >
+                  {SARVAM_LANGUAGES.map((l) => (
+                    <option key={l.code} value={l.code}>
+                      {l.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
+        </div>
       )}
 
       <div className="flex gap-2 items-end min-w-0">
@@ -377,6 +473,18 @@ function ChatComposer({
           title={voiceActive ? 'Stop voice conversation' : 'Start voice conversation'}
         >
           {voiceActive ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+        </Button>
+        <Button
+          type="button"
+          size="icon"
+          variant={voiceSettingsOpen ? 'secondary' : 'outline'}
+          className="h-[40px] w-[40px] flex-shrink-0"
+          onClick={() => setVoiceSettingsOpen((o) => !o)}
+          aria-expanded={voiceSettingsOpen}
+          aria-label="Voice settings"
+          title="Voice settings"
+        >
+          <SlidersHorizontal className="h-4 w-4" />
         </Button>
         <Textarea
           id={chatInputId}

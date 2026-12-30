@@ -36,10 +36,15 @@ Optional shim variables: `SARVAM_STT_MODEL`, `SARVAM_TTS_MODEL`, `SARVAM_TTS_LAN
 
 ## Voice conversation in the chat box
 
-The chat composer has a microphone button. Click it to start a hands-free loop: speak, pause (about 1.1 s of silence ends your turn), the clip is transcribed with the default speech-to-text model, sent as a normal chat message (same sources, context and citations as typed chat), and the answer is read aloud with the default text-to-speech model, sentence by sentence so playback starts after the first sentence. Speaking while it talks interrupts it (barge-in). Click the button again to end voice mode. Typed chat is unchanged.
+The chat composer has a microphone button and a voice settings button. Click the mic to start a hands-free loop: speak, pause (about 1.1 s of silence ends your turn), the clip is transcribed, sent as a normal chat message (same sources, context and citations as typed chat), and the answer is read aloud sentence by sentence so playback starts after the first sentence. Speaking while it talks interrupts it (barge-in). Click the mic again to end voice mode. Typed chat is unchanged.
 
-It uses two API routes, `POST /api/voice/transcribe` and `POST /api/voice/speak`, which call whatever STT/TTS defaults are set in Manage > Models. Capture, VAD and sentence-chunked playback live in `frontend/src/lib/hooks/use-voice-chat.ts` (the silence-based end-of-turn and sentence-chunked playback ideas follow OpenUltron's voice chat).
+Two engines are supported and persisted in `localStorage` (`open-notebook.voice-prefs`):
 
-Realistic latency per turn: STT ~1-3 s, chat answer (non-streaming wrapper) several seconds to tens of seconds, then ~1-3 s to the first spoken sentence. Use headphones, or expect the mic to hear the speakers (echo cancellation is requested but not perfect). Browsers need `http://localhost` (or HTTPS) for microphone access.
+- **Browser (default, free):** Uses `speechSynthesis` for native-English output—preferring Edge `Online (Natural)` neural voices (`Aria`, `Jenny`, `Guy`, `Sonia`, `Ryan`) and listing all available English voices at runtime—and browser `SpeechRecognition` for listening (falls back to Sarvam STT automatically if unsupported or blocked).
+- **Sarvam:** Uses `POST /api/voice/transcribe` (`saaras:v4`) and `POST /api/voice/speak` (`bulbul:v4-flash`), with a Sarvam speaker and language selector (`speaker@language` forwarded by `scripts/sarvam_openai_shim.py`).
 
-TinyASR (local STT) is not integrated: it needs a Rust toolchain, which is not installed here. Sarvam STT is the only STT backend for now.
+Capture, VAD, `SpeechRecognition` turn-taking, and sentence-chunked playback live in `frontend/src/lib/hooks/use-voice-chat.ts` (following OpenUltron's silence-based end-of-turn, sentence-chunked playback, and browser voice picking).
+
+Realistic latency per turn: Browser STT/TTS is near-instant; Sarvam STT adds ~1-3 s and Sarvam TTS ~1-3 s to the first spoken sentence. Chat answer latency (non-streaming wrapper) is several seconds to tens of seconds. Use headphones, or expect the mic to hear the speakers (echo cancellation is requested but not perfect). Browsers need `http://localhost` (or HTTPS) for microphone access.
+
+TinyASR (local STT) is not integrated: it needs a Rust toolchain, which is not installed here.

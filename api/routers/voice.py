@@ -24,6 +24,7 @@ MAX_AUDIO_BYTES = 25 * 1024 * 1024
 class SpeakRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=5000)
     voice: Optional[str] = None
+    language: Optional[str] = None
 
 
 @router.post("/voice/transcribe")
@@ -68,7 +69,10 @@ async def speak(req: SpeakRequest):
             status_code=400, detail="No default text-to-speech model configured"
         )
     try:
-        audio = await model.agenerate_speech(text=req.text, voice=req.voice or "alloy")
+        voice = req.voice or "alloy"
+        if req.language:
+            voice = f"{voice}@{req.language}"
+        audio = await model.agenerate_speech(text=req.text, voice=voice)
     except Exception as e:
         logger.error(f"Voice synthesis failed: {e}")
         raise HTTPException(status_code=502, detail="Speech synthesis failed")

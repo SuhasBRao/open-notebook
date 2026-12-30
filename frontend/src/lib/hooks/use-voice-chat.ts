@@ -4,6 +4,108 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import apiClient from '@/lib/api/client'
 
 export type VoiceState = 'off' | 'listening' | 'hearing' | 'transcribing' | 'thinking' | 'speaking'
+export type VoiceEngine = 'browser' | 'sarvam'
+
+export interface VoicePreferences {
+  ttsEngine: VoiceEngine
+  sttEngine: VoiceEngine
+  browserVoice: string
+  sarvamVoice: string
+  sarvamLanguage: string
+}
+
+const PREFS_KEY = 'open-notebook.voice-prefs'
+
+export const DEFAULT_VOICE_PREFS: VoicePreferences = {
+  ttsEngine: 'browser',
+  sttEngine: 'browser',
+  browserVoice: '',
+  sarvamVoice: 'shubh_en_narration',
+  sarvamLanguage: 'en-IN',
+}
+
+export const SARVAM_VOICES: ReadonlyArray<{ id: string; label: string }> = [
+  { id: 'shubh_en_narration', label: 'Shubh · English Narration' },
+  { id: 'simran_en_conversation', label: 'Simran · English Conversation' },
+  { id: 'amelia_en_conversational', label: 'Amelia · English Conversational' },
+  { id: 'sophia_en_conversational', label: 'Sophia · English Conversational' },
+  { id: 'dev_en_conversational', label: 'Dev · English Conversational' },
+  { id: 'ishita_en_customer', label: 'Ishita · English Clear' },
+  { id: 'shubh_enhi_companion', label: 'Shubh · Hinglish Companion' },
+  { id: 'simran_enhi_companion', label: 'Simran · Hinglish Companion' },
+  { id: 'aditya_hi_conversational', label: 'Aditya · Hindi Conversational' },
+  { id: 'ritu_hi_conversation', label: 'Ritu · Hindi Conversation' },
+  { id: 'shreya_hi_conversational', label: 'Shreya · Hindi Conversational' },
+]
+
+export const SARVAM_LANGUAGES: ReadonlyArray<{ code: string; label: string }> = [
+  { code: 'en-IN', label: 'English (India)' },
+  { code: 'hi-IN', label: 'Hindi' },
+  { code: 'bn-IN', label: 'Bengali' },
+  { code: 'ta-IN', label: 'Tamil' },
+  { code: 'te-IN', label: 'Telugu' },
+  { code: 'gu-IN', label: 'Gujarati' },
+  { code: 'kn-IN', label: 'Kannada' },
+  { code: 'ml-IN', label: 'Malayalam' },
+  { code: 'mr-IN', label: 'Marathi' },
+  { code: 'pa-IN', label: 'Punjabi' },
+  { code: 'od-IN', label: 'Odia' },
+]
+
+function loadPrefs(): VoicePreferences {
+  if (typeof window === 'undefined') return DEFAULT_VOICE_PREFS
+  try {
+    const raw = window.localStorage.getItem(PREFS_KEY)
+    if (!raw) return DEFAULT_VOICE_PREFS
+    return { ...DEFAULT_VOICE_PREFS, ...JSON.parse(raw) }
+  } catch {
+    return DEFAULT_VOICE_PREFS
+  }
+}
+
+export function pickBrowserVoice(
+  voices: SpeechSynthesisVoice[],
+  preferredName: string
+): SpeechSynthesisVoice | undefined {
+  if (preferredName) {
+    const exact = voices.find((v) => v.name === preferredName)
+    if (exact) return exact
+  }
+  // Prefer Edge "Online (Natural)" neural voices in US/GB English first.
+  return (
+    voices.find(
+      (v) =>
+        /^en-(US|GB)$/i.test(v.lang) &&
+        /Natural/i.test(v.name) &&
+        /Aria|Jenny|Guy|Sonia|Ryan/i.test(v.name)
+    ) ||
+    voices.find((v) => /^en-(US|GB)$/i.test(v.lang) && /Natural/i.test(v.name)) ||
+    voices.find((v) => /^en/i.test(v.lang) && /Natural/i.test(v.name)) ||
+    voices.find((v) => /^en-(US|GB)$/i.test(v.lang)) ||
+    voices.find((v) => /^en/i.test(v.lang))
+  )
+}
+
+interface SpeechRecognitionLike {
+  lang: string
+  interimResults: boolean
+  continuous: boolean
+  onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null
+  onerror: ((e: { error: string }) => void) | null
+  onend: (() => void) | null
+  start: () => void
+  stop: () => void
+  abort: () => void
+}
+
+function getSpeechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
+  if (typeof window === 'undefined') return null
+  const w = window as unknown as {
+    SpeechRecognition?: new () => SpeechRecognitionLike
+    webkitSpeechRecognition?: new () => SpeechRecognitionLike
+  }
+  return w.SpeechRecognition || w.webkitSpeechRecognition || null
+}
 
 const TARGET_RATE = 16000
 const START_RMS = 0.02 // speech onset while listening
@@ -14,6 +116,7 @@ const IDLE_TIMEOUT_S = 15
 const MAX_UTTERANCE_S = 30
 const MIN_UTTERANCE_S = 0.4
 const PREROLL_CHUNKS = 3
+const SR_COMMIT_DELAY_MS = 1100
 
 function rms(buf: Float32Array) {
   let sum = 0
@@ -97,10 +200,9 @@ interface Options {
   // Called with the transcript; resolves true if the message was sent.
   onTranscript: (text: string) => Promise<boolean>
   onError?: (message: string) => void
-  language?: string
 }
 
-export function useVoiceChat({ onTranscript, onError, language }: Options) {
+export function useVoiceChat({ onTranscript, onError }: Options) {
   const [state, setStateRaw] = useState<VoiceState>('off')
   const stateRef = useRef<VoiceState>('off')
   const setState = useCallback((s: VoiceState) => {
@@ -108,14 +210,52 @@ export function useVoiceChat({ onTranscript, onError, language }: Options) {
     setStateRaw(s)
   }, [])
 
+  const [prefs, setPrefsState] = useState<VoicePreferences>(loadPrefs)
+  const prefsRef = useRef(prefs)
+  const updatePrefs = useCallback((patch: Partial<VoicePreferences>) => {
+    setPrefsState((prev) => {
+      const next = { ...prev, ...patch }
+      prefsRef.current = next
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(PREFS_KEY, JSON.stringify(next))
+        } catch {
+          /* ignore storage errors */
+        }
+      }
+      return next
+    })
+  }, [])
+
+  const [browserVoices, setBrowserVoices] = useState<SpeechSynthesisVoice[]>([])
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof speechSynthesis === 'undefined') return
+    const load = () => setBrowserVoices(speechSynthesis.getVoices())
+    load()
+    speechSynthesis.addEventListener('voiceschanged', load)
+    return () => speechSynthesis.removeEventListener('voiceschanged', load)
+  }, [])
+
+  const [browserSttSupported] = useState<boolean>(() => Boolean(getSpeechRecognitionCtor()))
+  const [sttFallback, setSttFallback] = useState(false)
+  const effectiveStt: VoiceEngine =
+    prefs.sttEngine === 'browser' && browserSttSupported && !sttFallback ? 'browser' : 'sarvam'
+  const effectiveSttRef = useRef<VoiceEngine>(effectiveStt)
+  useEffect(() => {
+    effectiveSttRef.current = effectiveStt
+  }, [effectiveStt])
+
   const ctxRef = useRef<AudioContext | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const procRef = useRef<ScriptProcessorNode | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const recogRef = useRef<SpeechRecognitionLike | null>(null)
+  const startRecogRef = useRef<() => void>(() => {})
+  const srTimerRef = useRef<number | null>(null)
   const speakGen = useRef(0)
-  const cbRef = useRef({ onTranscript, onError, language })
+  const cbRef = useRef({ onTranscript, onError })
   useEffect(() => {
-    cbRef.current = { onTranscript, onError, language }
+    cbRef.current = { onTranscript, onError }
   })
 
   const rec = useRef({
@@ -132,8 +272,121 @@ export function useVoiceChat({ onTranscript, onError, language }: Options) {
     rec.current = { chunks: [], pre: [], heard: false, silent: 0, idle: 0, total: 0, barge: 0 }
   }
 
+  const stopRecognition = useCallback(() => {
+    if (srTimerRef.current !== null) {
+      window.clearTimeout(srTimerRef.current)
+      srTimerRef.current = null
+    }
+    const r = recogRef.current
+    recogRef.current = null
+    if (r) {
+      r.onresult = null
+      r.onerror = null
+      r.onend = null
+      try {
+        r.abort()
+      } catch {
+        /* ignore */
+      }
+    }
+  }, [])
+
+  const startRecognition = useCallback(() => {
+    if (recogRef.current || effectiveSttRef.current !== 'browser') return
+    const Ctor = getSpeechRecognitionCtor()
+    if (!Ctor) return
+    const r = new Ctor()
+    r.lang = prefsRef.current.ttsEngine === 'sarvam' ? prefsRef.current.sarvamLanguage : 'en-US'
+    r.interimResults = true
+    r.continuous = true
+
+    let finalText = ''
+    let interimText = ''
+
+    const commit = async () => {
+      srTimerRef.current = null
+      const said = `${finalText} ${interimText}`.replace(/\s+/g, ' ').trim()
+      finalText = ''
+      interimText = ''
+      if (!said) {
+        if (stateRef.current === 'hearing') setState('listening')
+        return
+      }
+      if (stateRef.current !== 'listening' && stateRef.current !== 'hearing') return
+      stopRecognition()
+      setState('thinking')
+      const sent = await cbRef.current.onTranscript(said)
+      if (!sent && (stateRef.current as VoiceState) === 'thinking') {
+        setState('listening')
+        startRecogRef.current()
+      }
+    }
+
+    r.onresult = (e) => {
+      if (stateRef.current !== 'listening' && stateRef.current !== 'hearing') return
+      let nextFinal = ''
+      let nextInterim = ''
+      for (let i = 0; i < e.results.length; i++) {
+        const res = e.results[i]
+        const part = res[0]?.transcript ?? ''
+        if (res.isFinal) nextFinal += part + ' '
+        else nextInterim += part
+      }
+      finalText = nextFinal
+      interimText = nextInterim
+      if ((finalText + interimText).trim()) {
+        setState('hearing')
+        if (srTimerRef.current !== null) window.clearTimeout(srTimerRef.current)
+        srTimerRef.current = window.setTimeout(() => {
+          void commit()
+        }, SR_COMMIT_DELAY_MS)
+      }
+    }
+
+    r.onerror = (e) => {
+      if (e.error === 'no-speech' || e.error === 'aborted') return
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'network') {
+        setSttFallback(true)
+        stopRecognition()
+        cbRef.current.onError?.('Browser speech recognition unavailable — switched to Sarvam STT')
+        if (stateRef.current === 'hearing') setState('listening')
+      }
+    }
+
+    r.onend = () => {
+      recogRef.current = null
+      if (
+        effectiveSttRef.current === 'browser' &&
+        (stateRef.current === 'listening' || stateRef.current === 'hearing')
+      ) {
+        window.setTimeout(() => {
+          if (
+            effectiveSttRef.current === 'browser' &&
+            (stateRef.current === 'listening' || stateRef.current === 'hearing')
+          ) {
+            startRecogRef.current()
+          }
+        }, 150)
+      }
+    }
+
+    recogRef.current = r
+    try {
+      r.start()
+    } catch {
+      recogRef.current = null
+    }
+  }, [setState, stopRecognition])
+
+  useEffect(() => {
+    startRecogRef.current = startRecognition
+  }, [startRecognition])
+
   const interrupt = useCallback(() => {
     speakGen.current++
+    if (typeof window !== 'undefined' && typeof speechSynthesis !== 'undefined') {
+      speechSynthesis.cancel()
+    }
     const a = audioRef.current
     if (a) {
       a.pause()
@@ -155,7 +408,8 @@ export function useVoiceChat({ onTranscript, onError, language }: Options) {
       try {
         const form = new FormData()
         form.append('file', encodeWav(chunks, rate), 'speech.wav')
-        if (cbRef.current.language) form.append('language', cbRef.current.language)
+        const lang = prefsRef.current.ttsEngine === 'sarvam' ? prefsRef.current.sarvamLanguage : ''
+        if (lang) form.append('language', lang)
         const { data } = await apiClient.post<{ text: string }>('/voice/transcribe', form)
         const text = (data.text || '').trim()
         if (!text) {
@@ -175,6 +429,7 @@ export function useVoiceChat({ onTranscript, onError, language }: Options) {
 
   const stop = useCallback(() => {
     interrupt()
+    stopRecognition()
     procRef.current?.disconnect()
     procRef.current = null
     streamRef.current?.getTracks().forEach((t) => t.stop())
@@ -183,7 +438,7 @@ export function useVoiceChat({ onTranscript, onError, language }: Options) {
     ctxRef.current = null
     resetRec()
     setState('off')
-  }, [interrupt, setState])
+  }, [interrupt, setState, stopRecognition])
 
   const start = useCallback(async () => {
     if (stateRef.current !== 'off') return
@@ -204,6 +459,7 @@ export function useVoiceChat({ onTranscript, onError, language }: Options) {
       procRef.current = proc
       resetRec()
       setState('listening')
+      if (effectiveSttRef.current === 'browser') startRecognition()
 
       proc.onaudioprocess = (e) => {
         const data = new Float32Array(e.inputBuffer.getChannelData(0))
@@ -218,14 +474,21 @@ export function useVoiceChat({ onTranscript, onError, language }: Options) {
           if (r.barge >= BARGE_CHUNKS) {
             interrupt()
             resetRec()
-            r.chunks = [...r.pre, data]
-            rec.current.heard = true
-            setState('hearing')
+            if (effectiveSttRef.current === 'browser') {
+              setState('listening')
+              startRecognition()
+            } else {
+              r.chunks = [...r.pre, data]
+              rec.current.heard = true
+              setState('hearing')
+            }
           } else {
             r.pre = [...r.pre.slice(-(PREROLL_CHUNKS - 1)), data]
           }
           return
         }
+        // When browser SpeechRecognition is active, it handles speech capture & end-of-turn.
+        if (effectiveSttRef.current === 'browser') return
         if (st !== 'listening' && st !== 'hearing') return
 
         if (!r.heard) {
@@ -253,22 +516,63 @@ export function useVoiceChat({ onTranscript, onError, language }: Options) {
       cbRef.current.onError?.('Microphone access was denied or is unavailable')
       stop()
     }
-  }, [finishUtterance, interrupt, setState, stop])
+  }, [finishUtterance, interrupt, setState, startRecognition, stop])
 
-  // Speak text sentence by sentence; the next sentence is synthesized while the current one plays.
+  const resumeListening = useCallback(() => {
+    if (stateRef.current === 'off') return
+    setState('listening')
+    if (effectiveSttRef.current === 'browser') startRecognition()
+  }, [setState, startRecognition])
+
+  // Speak text sentence by sentence; shared between Browser speechSynthesis and Sarvam TTS.
   const speak = useCallback(
     async (text: string) => {
       const sentences = splitSentences(text)
       if (!sentences.length || stateRef.current === 'off') {
-        if (stateRef.current !== 'off') setState('listening')
+        resumeListening()
         return
       }
       const gen = ++speakGen.current
+      stopRecognition()
       setState('speaking')
       resetRec()
+
+      const useBrowser =
+        prefsRef.current.ttsEngine === 'browser' &&
+        typeof window !== 'undefined' &&
+        typeof speechSynthesis !== 'undefined'
+
+      if (useBrowser) {
+        const voices = speechSynthesis.getVoices()
+        const voice = pickBrowserVoice(voices, prefsRef.current.browserVoice)
+        for (const s of sentences) {
+          if (gen !== speakGen.current) return
+          await new Promise<void>((resolve) => {
+            const u = new SpeechSynthesisUtterance(s)
+            if (voice) u.voice = voice
+            u.onend = () => resolve()
+            u.onerror = () => resolve()
+            speechSynthesis.speak(u)
+          })
+          if (gen !== speakGen.current) return
+        }
+        if (gen === speakGen.current && stateRef.current === 'speaking') {
+          resumeListening()
+        }
+        return
+      }
+
       const synth = (s: string) =>
         apiClient
-          .post('/voice/speak', { text: s }, { responseType: 'blob' })
+          .post(
+            '/voice/speak',
+            {
+              text: s,
+              voice: prefsRef.current.sarvamVoice,
+              language: prefsRef.current.sarvamLanguage,
+            },
+            { responseType: 'blob' }
+          )
           .then((r) => URL.createObjectURL(r.data as Blob))
       let next: Promise<string> = synth(sentences[0])
       try {
@@ -298,17 +602,26 @@ export function useVoiceChat({ onTranscript, onError, language }: Options) {
       }
       if (gen === speakGen.current && stateRef.current === 'speaking') {
         audioRef.current = null
-        setState('listening')
+        resumeListening()
       }
     },
-    [setState]
+    [resumeListening, setState, stopRecognition]
   )
-
-  const resumeListening = useCallback(() => {
-    if (stateRef.current !== 'off') setState('listening')
-  }, [setState])
 
   useEffect(() => stop, [stop])
 
-  return { state, start, stop, speak, interrupt, resumeListening }
+  return {
+    state,
+    start,
+    stop,
+    speak,
+    interrupt,
+    resumeListening,
+    prefs,
+    updatePrefs,
+    browserVoices,
+    browserSttSupported,
+    effectiveStt,
+    sttFallback,
+  }
 }
