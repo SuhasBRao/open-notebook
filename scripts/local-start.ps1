@@ -6,6 +6,9 @@ $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
 New-Item -ItemType Directory -Force logs | Out-Null
 
+if (-not (Test-Path .env)) {
+    throw "Missing .env in $root. Copy .env from your setup before running local-start.ps1."
+}
 foreach ($line in Get-Content .env) {
     if ($line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
         [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
@@ -17,6 +20,20 @@ if (-not $env:SARVAM_API_KEY) {
 }
 $env:PYTHONUTF8 = '1'
 $py = Join-Path $root '.venv\Scripts\python.exe'
+if (-not (Test-Path $py)) {
+    Write-Host 'Missing .venv; running uv sync...'
+    uv sync
+}
+$frontendDir = Join-Path $root 'frontend'
+if (-not (Test-Path (Join-Path $frontendDir 'node_modules\.bin\next.cmd'))) {
+    Write-Host 'Missing frontend dependencies; running npm install...'
+    Push-Location $frontendDir
+    try { npm.cmd install } finally { Pop-Location }
+}
+if (-not (Test-NetConnection -ComputerName 127.0.0.1 -Port 8000 -InformationLevel Quiet -WarningAction SilentlyContinue)) {
+    Write-Host 'Starting SurrealDB container in WSL...'
+    wsl -d Ubuntu -- docker start on-surrealdb | Out-Null
+}
 
 $procs = @()
 $procs += Start-Process $py -ArgumentList 'run_api.py' -WorkingDirectory $root `
@@ -43,4 +60,17 @@ if (-not $up -and (Test-Path $wrapperDir)) {
 }
 
 $procs.Id | Set-Content logs\pids.txt
-Write-Host 'Started. UI: http://localhost:3001  API docs: http://localhost:5055/docs'
+$uiOk = $false
+for ($i = 0; $i -lt 30; $i++) {
+    Start-Sleep 1
+    try {
+        Invoke-WebRequest http://localhost:3001 -UseBasicParsing -TimeoutSec 2 | Out-Null
+        $uiOk = $true
+        break
+    } catch {}
+}
+if ($uiOk) {
+    Write-Host 'Started. UI: http://localhost:3001  API docs: http://localhost:5055/docs'
+} else {
+    Write-Warning 'UI did not respond on http://localhost:3001 within 30s. Check logs\frontend.err and logs\api.err.'
+}
