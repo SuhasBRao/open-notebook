@@ -1,19 +1,21 @@
-# Local Copilot wrapper + Sarvam (Windows)
+﻿# Local Copilot wrapper + Sarvam (Windows)
 
 Runs Open Notebook from source with chat served by a local Copilot OpenAI wrapper and speech by Sarvam.
 
 ```
 UI :3001 -> API :5055 -> SurrealDB :8000
                   \-> shim :3200 -> Copilot wrapper :3100  (chat)
-                                 \-> api.sarvam.ai          (STT / TTS)
-embeddings -> Ollama (nomic-embed-text)
+                                 \-> api.sarvam.ai          (STT / TTS / embeddings)
+embeddings -> shim -> Sarvam EmbeddingGemma 2 (fallback: Ollama nomic-embed-text)
 ```
 
 ## Why a shim
 
 - The wrapper rejects `temperature` / `max_completion_tokens`, which Open Notebook always sends; the shim strips them.
 - Esperanto has no native Sarvam provider; Sarvam is reached through its `openai_compatible` STT/TTS mode (`/v1/audio/transcriptions`, `/v1/audio/speech`), which the shim translates.
-- The wrapper has no `/v1/embeddings`, so embeddings use a local Ollama model: `ollama pull nomic-embed-text`.
+- The wrapper has no `/v1/embeddings`, so the shim serves it from Sarvam's `embeddinggemma-2` (`POST /v2/embeddings`, 768 dimensions). That model needs a task prefix; Open Notebook can't send one, so the shim adds the document prefix to batches and the query prefix to a single short line (`SARVAM_EMBED_PREFIX=auto`, or force `query`/`document`/`none`).
+- Fallback: a local Ollama model (`ollama pull nomic-embed-text`, Ollama credential, base URL `http://<host>:11434`).
+- **Changing the embedding model requires re-embedding** (vector dimensions and spaces differ): after switching the default, run `POST /api/embeddings/rebuild` with `{"mode":"all"}` or use the Rebuild option in the UI.
 
 ## Setup
 
@@ -22,7 +24,7 @@ embeddings -> Ollama (nomic-embed-text)
 3. Git-ignored `.env` (see `.env.example`) plus `COPILOT_WRAPPER_API_KEY` (the wrapper's own key) and optionally `COPILOT_WRAPPER_BASE_URL`.
 4. Set `SARVAM_API_KEY` as a user/system environment variable (or in `.env`). Never commit it.
 5. `.\scripts\local-start.ps1` starts the API, worker, frontend, shim and (if down) the wrapper. `.\scripts\local-stop.ps1` stops them. Logs: `logs\`.
-6. In Manage > Models, add an `openai_compatible` credential with base URL `http://127.0.0.1:3200/v1` for language, STT (`saaras:v4`) and TTS (`bulbul:v3`) models, and an Ollama credential for `nomic-embed-text`.
+6. In Manage > Models, add an `openai_compatible` credential with base URL `http://127.0.0.1:3200/v1` for language, STT (`saaras:v4`) and TTS (`bulbul:v3`) models, and an embedding model `embeddinggemma-2` on the same credential (or the Ollama fallback).
 
 Optional shim variables: `SARVAM_STT_MODEL`, `SARVAM_TTS_MODEL`, `SARVAM_TTS_LANGUAGE` (default `en-IN`), `SARVAM_TTS_SPEAKER` (default `shubh`).
 
@@ -31,3 +33,4 @@ Optional shim variables: `SARVAM_STT_MODEL`, `SARVAM_TTS_MODEL`, `SARVAM_TTS_LAN
 - Sarvam REST STT accepts 30 s per request; only WAV input is split automatically. Longer non-WAV audio needs Sarvam's batch API (not implemented).
 - OpenAI voice names map to the default Sarvam speaker; set a Sarvam speaker name as the voice to override. Podcast TTS is one language per run.
 - The wrapper serves one request at a time and does not stream token by token.
+

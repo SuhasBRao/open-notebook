@@ -5,13 +5,15 @@
   max_completion_tokens, ...) are stripped because the wrapper rejects them with 400.
 * /v1/audio/transcriptions -> Sarvam speech-to-text.
 * /v1/audio/speech -> Sarvam text-to-speech.
+* /v1/embeddings -> Sarvam EmbeddingGemma 2 (adds the required task prefix).
 
 Configuration (environment, normally from the git-ignored .env):
   COPILOT_WRAPPER_BASE_URL  default http://127.0.0.1:3100/v1
   COPILOT_WRAPPER_API_KEY   wrapper-only key
   SARVAM_API_KEY            required only for the audio routes
   SARVAM_STT_MODEL (saaras:v4), SARVAM_TTS_MODEL (bulbul:v3),
-  SARVAM_TTS_LANGUAGE (en-IN), SARVAM_TTS_SPEAKER (shubh)
+  SARVAM_TTS_LANGUAGE (en-IN), SARVAM_TTS_SPEAKER (shubh),
+  SARVAM_EMBED_MODEL (embeddinggemma-2), SARVAM_EMBED_PREFIX (auto|query|document|none)
 Run: python scripts/sarvam_openai_shim.py   (listens on 127.0.0.1:3200)
 """
 
@@ -38,6 +40,8 @@ ALLOWED_CHAT_KEYS = {
 }
 STT_CLIP_SECONDS = 28  # Sarvam REST STT accepts at most 30 s per request
 TTS_MAX_CHARS = 2500
+QUERY_PREFIX = "task: search result | query: "
+DOCUMENT_PREFIX = "title: none | text: "
 
 app = FastAPI(title="Open Notebook -> Copilot wrapper / Sarvam shim")
 
@@ -174,6 +178,33 @@ async def speech(request: Request):
                 raise HTTPException(r.status_code, f"Sarvam TTS error: {r.text[:500]}")
             audio += b"".join(base64.b64decode(a) for a in r.json()["audios"])
     return Response(audio, media_type="audio/mpeg")
+
+
+@app.post("/v1/embeddings")
+async def embeddings(request: Request):
+    """Sarvam EmbeddingGemma 2. It requires a task prefix, which Open Notebook does not
+    send and cannot vary between documents and queries, so it is added here."""
+    headers = _sarvam_headers() | {"Content-Type": "application/json"}
+    body = await request.json()
+    inputs = body.get("input", [])
+    single = isinstance(inputs, str)
+    texts = [inputs] if single else list(inputs)
+    mode = os.getenv("SARVAM_EMBED_PREFIX", "auto").lower()
+    if mode == "auto":
+        # A lone short line is a search query; batches of chunks are documents.
+        is_query = len(texts) == 1 and len(texts[0]) <= 300 and "\n" not in texts[0]
+        mode = "query" if is_query else "document"
+    prefix = {"query": QUERY_PREFIX, "document": DOCUMENT_PREFIX}.get(mode, "")
+    payload = {
+        "model": os.getenv("SARVAM_EMBED_MODEL", "embeddinggemma-2"),
+        "input": [prefix + t for t in texts],
+        "encoding_format": "float",
+    }
+    async with httpx.AsyncClient(timeout=300) as c:
+        r = await c.post(f"{SARVAM_URL}/v2/embeddings", headers=headers, json=payload)
+    if r.status_code != 200:
+        raise HTTPException(r.status_code, f"Sarvam embeddings error: {r.text[:500]}")
+    return JSONResponse(r.json())
 
 
 if __name__ == "__main__":

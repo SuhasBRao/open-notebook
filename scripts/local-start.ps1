@@ -12,6 +12,9 @@ foreach ($line in Get-Content .env) {
     }
 }
 $env:API_RELOAD = 'false'
+if (-not $env:SARVAM_API_KEY) {
+    $env:SARVAM_API_KEY = [Environment]::GetEnvironmentVariable('SARVAM_API_KEY', 'User')
+}
 $env:PYTHONUTF8 = '1'
 $py = Join-Path $root '.venv\Scripts\python.exe'
 
