@@ -336,6 +336,11 @@ describe('ChatPanel voice settings', () => {
     expect(saved.ttsEngine).toBe('sarvam')
     expect(saved.sarvamVoice).toBe('simran_en_conversation')
     expect(saved.sarvamLanguage).toBe('hi-IN')
+
+    const slider = screen.getByLabelText('Mic sensitivity') as HTMLInputElement
+    fireEvent.change(slider, { target: { value: '25' } })
+    const savedAfterSlider = JSON.parse(window.localStorage.getItem('open-notebook.voice-prefs') || '{}')
+    expect(savedAfterSlider.vadSensitivity).toBe(25)
   })
 })
 
