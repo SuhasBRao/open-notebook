@@ -5,15 +5,18 @@ import { PROXY_MAX_UPLOAD_MB } from "./src/lib/upload-limits";
 // websocket) from any host not in this list, to guard against DNS
 // rebinding. Set NEXT_ALLOWED_DEV_ORIGINS (comma-separated hostnames, no
 // protocol/port) to access the dev server from a LAN IP or custom hostname.
-const allowedDevOrigins = process.env.NEXT_ALLOWED_DEV_ORIGINS
+const envDevOrigins = process.env.NEXT_ALLOWED_DEV_ORIGINS
   ? process.env.NEXT_ALLOWED_DEV_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean)
-  : undefined;
+  : [];
+const allowedDevOrigins = Array.from(
+  new Set(["open-notebook.localhost", "*.localhost", ...envDevOrigins])
+);
 
 const nextConfig: NextConfig = {
   // Enable standalone output for optimized Docker deployment
   output: "standalone",
 
-  ...(allowedDevOrigins && allowedDevOrigins.length > 0 ? { allowedDevOrigins } : {}),
+  allowedDevOrigins,
 
   // Experimental features
   // Type assertion needed: proxyClientMaxBodySize is valid in Next.js 15 but types lag behind

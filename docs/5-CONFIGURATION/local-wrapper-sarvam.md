@@ -49,3 +49,13 @@ Capture, VAD, `SpeechRecognition` turn-taking, and sentence-chunked playback liv
 Realistic latency per turn: Browser STT/TTS is near-instant; Sarvam STT adds ~1-3 s and Sarvam TTS ~1-3 s to the first spoken sentence. Chat answer latency (non-streaming wrapper) is several seconds to tens of seconds. Use headphones, or expect the mic to hear the speakers (echo cancellation is requested but not perfect). Browsers need `http://localhost` (or HTTPS) for microphone access.
 
 TinyASR (local STT) is not integrated: it needs a Rust toolchain, which is not installed here.
+
+## Optional HTTPS `.localhost` URL with Portless
+
+To open the UI at `https://open-notebook.localhost` instead of `http://localhost:3001`:
+
+- Run `.\scripts\local-start.ps1 -Portless` or double-click `start-open-notebook-portless.bat`. Standard `.\scripts\local-start.ps1` / `start-open-notebook.bat` and `http://localhost:3001` continue to work unchanged.
+- `.\scripts\local-stop.ps1` / `stop-open-notebook.bat` removes the alias and stops the Portless proxy.
+- **First-run certificate trust:** Portless generates a local CA in `%USERPROFILE%\.portless` and attempts to add it to your Windows user trust store on first run (you may see a Windows certificate confirmation prompt). If your browser still warns, run `npx portless trust` inside `frontend\`.
+- **Local-only:** Portless binds only to `127.0.0.1` / `::1` (loopback). `.localhost` stays on this machine and is not reachable from a phone or LAN.
+- **OpenSSL:** `local-start.ps1 -Portless` automatically adds Git for Windows' `openssl.exe` (`C:\Program Files\Git\mingw64\bin`) to `PATH` if `openssl` is not already on `PATH`.

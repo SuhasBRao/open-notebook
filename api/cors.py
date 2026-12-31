@@ -16,8 +16,8 @@ from starlette.datastructures import Headers
 from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-# Browser origins on this machine: localhost, 127.0.0.1 or [::1], any port.
-LOCALHOST_ORIGIN_REGEX = r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$"
+# Browser origins on this machine: localhost, *.localhost, 127.0.0.1 or [::1], any port.
+LOCALHOST_ORIGIN_REGEX = r"^https?://(([a-z0-9-]+\.)*localhost|127\.0\.0\.1|\[::1\])(:\d+)?$"
 
 # The Host header of the request being handled, for is_allowed_origin(),
 # which Starlette calls without the request.

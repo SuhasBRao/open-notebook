@@ -1,6 +1,9 @@
 # Starts Open Notebook natively on Windows: API (5055), worker, frontend (3001).
 # Prerequisite: SurrealDB on 127.0.0.1:8000 (see docs/7-DEVELOPMENT/local-windows-setup.md).
-# Usage: .\scripts\local-start.ps1   |   stop: .\scripts\local-stop.ps1
+# Usage: .\scripts\local-start.ps1 [-Portless]   |   stop: .\scripts\local-stop.ps1
+param(
+    [switch]$Portless
+)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
@@ -59,6 +62,31 @@ if (-not $up -and (Test-Path $wrapperDir)) {
         -RedirectStandardOutput logs\wrapper.out -RedirectStandardError logs\wrapper.err -WindowStyle Hidden -PassThru
 }
 
+if ($Portless) {
+    if (-not (Get-Command openssl -ErrorAction SilentlyContinue)) {
+        foreach ($sslDir in @('C:\Program Files\Git\mingw64\bin', 'C:\Program Files\Git\usr\bin')) {
+            if (Test-Path (Join-Path $sslDir 'openssl.exe')) {
+                $env:PATH = "$sslDir;$env:PATH"
+                break
+            }
+        }
+    }
+    $portlessCmd = Join-Path $frontendDir 'node_modules\.bin\portless.cmd'
+    if (Test-Path $portlessCmd) {
+        if (-not (Test-NetConnection -ComputerName 127.0.0.1 -Port 443 -InformationLevel Quiet -WarningAction SilentlyContinue)) {
+            $procs += Start-Process $portlessCmd -ArgumentList 'proxy', 'start', '--foreground' -WorkingDirectory $frontendDir `
+                -RedirectStandardOutput logs\portless.out -RedirectStandardError logs\portless.err -WindowStyle Hidden -PassThru
+            for ($j = 0; $j -lt 15; $j++) {
+                Start-Sleep 1
+                if (Test-NetConnection -ComputerName 127.0.0.1 -Port 443 -InformationLevel Quiet -WarningAction SilentlyContinue) { break }
+            }
+        }
+        & $portlessCmd alias open-notebook 3001 | Out-Null
+    } else {
+        Write-Warning 'portless not found in frontend\node_modules\.bin; run npm install in frontend\.'
+    }
+}
+
 $procs.Id | Set-Content logs\pids.txt
 $uiOk = $false
 for ($i = 0; $i -lt 60; $i++) {
@@ -70,7 +98,11 @@ for ($i = 0; $i -lt 60; $i++) {
     } catch {}
 }
 if ($uiOk) {
-    Write-Host 'Started. UI: http://localhost:3001  API docs: http://localhost:5055/docs'
+    if ($Portless) {
+        Write-Host 'Started. UI: https://open-notebook.localhost (also http://localhost:3001)  API docs: http://localhost:5055/docs'
+    } else {
+        Write-Host 'Started. UI: http://localhost:3001  API docs: http://localhost:5055/docs'
+    }
 } else {
     Write-Warning 'UI did not respond on http://localhost:3001 within 60s. Check logs\frontend.err and logs\api.err.'
 }
