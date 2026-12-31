@@ -23,6 +23,9 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
     
     // Set the data attribute as well for better component compatibility
     root.setAttribute('data-theme', effectiveTheme)
+    root.setAttribute('data-carbon-theme', effectiveTheme === 'dark' ? 'g100' : 'g10')
+    root.classList.remove('cds--g10', 'cds--g100')
+    root.classList.add(effectiveTheme === 'dark' ? 'cds--g100' : 'cds--g10')
 
     // Listen for system theme changes when using system preference
     if (theme === 'system') {
@@ -33,6 +36,9 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
         root.classList.remove('light', 'dark')
         root.classList.add(newSystemTheme)
         root.setAttribute('data-theme', newSystemTheme)
+        root.setAttribute('data-carbon-theme', newSystemTheme === 'dark' ? 'g100' : 'g10')
+        root.classList.remove('cds--g10', 'cds--g100')
+        root.classList.add(newSystemTheme === 'dark' ? 'cds--g100' : 'cds--g10')
       }
 
       mediaQuery.addEventListener('change', handleChange)

@@ -78,9 +78,9 @@ const getNavigation = (t: TFunction) => [
 function LogoPebbles({ className }: { className?: string }) {
   return (
     <span className={cn('flex items-center gap-[3px]', className)} aria-hidden="true">
-      <span className="size-[9px] rounded-[3px] bg-fern" />
-      <span className="size-[9px] rounded-[3px] bg-gold" />
-      <span className="size-[9px] rounded-[3px] bg-teal" />
+      <span className="size-[8px] rounded-none bg-primary" />
+      <span className="size-[8px] rounded-none bg-teal" />
+      <span className="size-[8px] rounded-none bg-ink-soft" />
     </span>
   )
 }
@@ -179,8 +179,8 @@ export function AppSidebar() {
 
         <nav
           className={cn(
-            'flex-1 space-y-1 py-4',
-            isCollapsed ? 'px-2' : 'px-3'
+            'flex-1 space-y-2 py-5',
+            isCollapsed ? 'px-2' : 'px-4'
           )}
         >
           <div
