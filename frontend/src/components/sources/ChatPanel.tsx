@@ -458,6 +458,23 @@ function ChatComposer({
               </label>
             </div>
           )}
+
+          <label className="space-y-1 block pt-1">
+            <div className="flex items-center justify-between text-muted-foreground">
+              <span>Mic sensitivity</span>
+              <span className="font-mono">{voice.prefs.vadSensitivity}%</span>
+            </div>
+            <input
+              type="range"
+              aria-label="Mic sensitivity"
+              min={10}
+              max={90}
+              step={5}
+              value={voice.prefs.vadSensitivity}
+              onChange={(e) => voice.updatePrefs({ vadSensitivity: Number(e.target.value) })}
+              className="w-full accent-primary cursor-pointer"
+            />
+          </label>
         </div>
       )}
 

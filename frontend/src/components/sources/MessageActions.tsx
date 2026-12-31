@@ -3,8 +3,9 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
-import { Save, Copy, Loader2, Check } from 'lucide-react'
+import { Save, Copy, Loader2, Check, Volume2, Square } from 'lucide-react'
 import { useCreateNote } from '@/lib/hooks/use-notes'
+import { useSpeakMessage } from '@/lib/hooks/use-voice-chat'
 import { toast } from 'sonner'
 import { useTranslation } from '@/lib/hooks/use-translation'
 
@@ -17,6 +18,7 @@ export function MessageActions({ content, notebookId }: MessageActionsProps) {
   const { t } = useTranslation()
   const [copySuccess, setCopySuccess] = useState(false)
   const createNote = useCreateNote()
+  const { isPlaying, speak, stop } = useSpeakMessage((m) => toast.error(m))
 
   const handleSaveToNote = () => {
     if (!notebookId) {
@@ -111,6 +113,27 @@ export function MessageActions({ content, notebookId }: MessageActionsProps) {
           </TooltipTrigger>
           <TooltipContent>
             <p>{t('common.copyToClipboard')}</p>
+          </TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2"
+              onClick={() => (isPlaying ? stop() : void speak(content))}
+              aria-label={isPlaying ? 'Stop speaking' : 'Read aloud'}
+            >
+              {isPlaying ? (
+                <Square className="h-3.5 w-3.5 fill-current" />
+              ) : (
+                <Volume2 className="h-3.5 w-3.5" />
+              )}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>
+            <p>{isPlaying ? 'Stop speaking' : 'Read aloud'}</p>
           </TooltipContent>
         </Tooltip>
       </div>

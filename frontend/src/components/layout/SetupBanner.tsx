@@ -1,18 +1,28 @@
 'use client'
 
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { ShieldAlert, AlertTriangle, ExternalLink } from 'lucide-react'
+import { ShieldAlert, AlertTriangle, ExternalLink, X } from 'lucide-react'
 import { ArrowEnd } from '@/components/ui/directional-icons'
 import { useTranslation } from '@/lib/hooks/use-translation'
 import { useCredentialStatus, useEnvStatus } from '@/lib/hooks/use-credentials'
+
+const DISMISSED_MIGRATION_KEY = 'open-notebook.dismissed-migration-providers'
 
 export function SetupBanner() {
   const { t } = useTranslation()
   const { data: credentialStatus } = useCredentialStatus()
   const { data: envStatus } = useEnvStatus()
+  const [dismissedKey, setDismissedKey] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null
+    try {
+      return window.localStorage.getItem(DISMISSED_MIGRATION_KEY)
+    } catch {
+      return null
+    }
+  })
 
   const encryptionReady = credentialStatus?.encryption_configured ?? true
 
@@ -24,10 +34,12 @@ export function SetupBanner() {
         providers.push(provider)
       }
     }
-    return providers
+    return providers.sort()
   }, [envStatus, credentialStatus])
 
-  if (encryptionReady && providersToMigrate.length === 0) {
+  const providersKey = providersToMigrate.join(',')
+
+  if (encryptionReady && (providersToMigrate.length === 0 || dismissedKey === providersKey)) {
     return null
   }
 
@@ -56,6 +68,17 @@ export function SetupBanner() {
     )
   }
 
+  const handleDismissMigration = () => {
+    setDismissedKey(providersKey)
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(DISMISSED_MIGRATION_KEY, providersKey)
+      } catch {
+        /* ignore storage errors */
+      }
+    }
+  }
+
   return (
     <div className="px-4 pt-3">
       <Alert className="border-warn/30 bg-warn-tint">
@@ -67,17 +90,30 @@ export function SetupBanner() {
           <span className="text-warn">
             {t('setupBanner.migrationDescription', { count: providersToMigrate.length })}
           </span>
-          <Button
-            variant="outline"
-            size="sm"
-            asChild
-            className="shrink-0 border-warn text-warn hover:bg-warn-tint"
-          >
-            <Link href="/settings/models">
-              {t('setupBanner.goToSettings')}
-              <ArrowEnd className="ms-2 h-4 w-4" />
-            </Link>
-          </Button>
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              variant="outline"
+              size="sm"
+              asChild
+              className="shrink-0 border-warn text-warn hover:bg-warn-tint"
+            >
+              <Link href="/settings/models">
+                {t('setupBanner.goToSettings')}
+                <ArrowEnd className="ms-2 h-4 w-4" />
+              </Link>
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={handleDismissMigration}
+              className="h-8 w-8 text-warn hover:bg-warn-tint"
+              aria-label="Dismiss migration banner"
+              title="Dismiss"
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
         </AlertDescription>
       </Alert>
     </div>

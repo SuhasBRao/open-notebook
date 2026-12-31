@@ -12,6 +12,8 @@ export interface VoicePreferences {
   browserVoice: string
   sarvamVoice: string
   sarvamLanguage: string
+  /** 10 (least sensitive, noisy rooms) to 90 (most sensitive, quiet rooms). */
+  vadSensitivity: number
 }
 
 const PREFS_KEY = 'open-notebook.voice-prefs'
@@ -22,6 +24,7 @@ export const DEFAULT_VOICE_PREFS: VoicePreferences = {
   browserVoice: '',
   sarvamVoice: 'shubh_en_narration',
   sarvamLanguage: 'en-IN',
+  vadSensitivity: 40,
 }
 
 export const SARVAM_VOICES: ReadonlyArray<{ id: string; label: string }> = [
@@ -108,15 +111,23 @@ function getSpeechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
 }
 
 const TARGET_RATE = 16000
-const START_RMS = 0.02 // speech onset while listening
-const BARGE_RMS = 0.07 // higher bar while our own voice is playing, to ignore echo
-const BARGE_CHUNKS = 3
+const MIN_START_RMS = 0.032 // minimum speech onset RMS at default sensitivity
+const MIN_BARGE_RMS = 0.09 // higher bar while our own voice is playing, to ignore echo
+const BARGE_CHUNKS = 5 // ~400ms sustained speech required to interrupt playback
+const BARGE_COOLDOWN_MS = 500 // ignore speaker onset echo right as playback begins
+const CALIBRATION_S = 0.5 // initial ambient noise floor sampling window
+const MIN_ONSET_S = 0.32 // ignore short bursts/clicks below ~320ms
 const END_SILENCE_S = 1.1
 const IDLE_TIMEOUT_S = 15
 const MAX_UTTERANCE_S = 30
 const MIN_UTTERANCE_S = 0.4
-const PREROLL_CHUNKS = 3
+const PREROLL_CHUNKS = 4
 const SR_COMMIT_DELAY_MS = 1100
+
+function sensitivityScale(sensitivity: number): number {
+  const clamped = Math.max(10, Math.min(90, sensitivity || 40))
+  return Math.pow(2, (50 - clamped) / 25)
+}
 
 function rms(buf: Float32Array) {
   let sum = 0
@@ -262,14 +273,33 @@ export function useVoiceChat({ onTranscript, onError }: Options) {
     chunks: [] as Float32Array[],
     pre: [] as Float32Array[],
     heard: false,
+    onsetS: 0,
+    onsetChunks: [] as Float32Array[],
+    noiseFloor: 0.01,
+    calibratingS: 0,
     silent: 0,
     idle: 0,
     total: 0,
     barge: 0,
+    speakStartedAt: 0,
   })
 
-  const resetRec = () => {
-    rec.current = { chunks: [], pre: [], heard: false, silent: 0, idle: 0, total: 0, barge: 0 }
+  const resetRec = (keepNoiseFloor = true) => {
+    const prevFloor = keepNoiseFloor ? rec.current.noiseFloor : 0.01
+    rec.current = {
+      chunks: [],
+      pre: [],
+      heard: false,
+      onsetS: 0,
+      onsetChunks: [],
+      noiseFloor: prevFloor,
+      calibratingS: keepNoiseFloor ? CALIBRATION_S : 0,
+      silent: 0,
+      idle: 0,
+      total: 0,
+      barge: 0,
+      speakStartedAt: 0,
+    }
   }
 
   const stopRecognition = useCallback(() => {
@@ -457,7 +487,7 @@ export function useVoiceChat({ onTranscript, onError }: Options) {
       streamRef.current = stream
       ctxRef.current = ctx
       procRef.current = proc
-      resetRec()
+      resetRec(false)
       setState('listening')
       if (effectiveSttRef.current === 'browser') startRecognition()
 
@@ -467,13 +497,21 @@ export function useVoiceChat({ onTranscript, onError }: Options) {
         const dt = data.length / ctx.sampleRate
         const r = rec.current
         const st = stateRef.current
+        const scale = sensitivityScale(prefsRef.current.vadSensitivity)
+        const startThresh = Math.max(MIN_START_RMS * scale, r.noiseFloor * (2.6 * scale))
 
         if (st === 'speaking') {
-          // Barge-in: sustained loud input while we are talking interrupts playback.
-          r.barge = level > BARGE_RMS ? r.barge + 1 : 0
+          if (Date.now() - r.speakStartedAt < BARGE_COOLDOWN_MS) {
+            r.barge = 0
+            r.pre = [...r.pre.slice(-(PREROLL_CHUNKS - 1)), data]
+            return
+          }
+          // Barge-in: sustained loud input above echo floor interrupts playback.
+          const bargeThresh = Math.max(MIN_BARGE_RMS * scale, r.noiseFloor * 4.0)
+          r.barge = level > bargeThresh ? r.barge + 1 : 0
           if (r.barge >= BARGE_CHUNKS) {
             interrupt()
-            resetRec()
+            resetRec(true)
             if (effectiveSttRef.current === 'browser') {
               setState('listening')
               startRecognition()
@@ -491,14 +529,30 @@ export function useVoiceChat({ onTranscript, onError }: Options) {
         if (effectiveSttRef.current === 'browser') return
         if (st !== 'listening' && st !== 'hearing') return
 
+        if (r.calibratingS < CALIBRATION_S) {
+          r.calibratingS += dt
+          r.noiseFloor = r.calibratingS <= dt ? level : r.noiseFloor * 0.75 + level * 0.25
+          r.pre = [...r.pre.slice(-(PREROLL_CHUNKS - 1)), data]
+          return
+        }
+
         if (!r.heard) {
-          if (level > START_RMS) {
-            r.heard = true
-            r.chunks = [...r.pre, data]
-            r.total = r.chunks.length * dt
-            r.silent = 0
-            setState('hearing')
+          if (level > startThresh) {
+            r.onsetS += dt
+            r.onsetChunks.push(data)
+            if (r.onsetS >= MIN_ONSET_S) {
+              r.heard = true
+              r.chunks = [...r.pre, ...r.onsetChunks]
+              r.total = r.chunks.length * dt
+              r.silent = 0
+              r.onsetS = 0
+              r.onsetChunks = []
+              setState('hearing')
+            }
           } else {
+            r.onsetS = 0
+            r.onsetChunks = []
+            r.noiseFloor = r.noiseFloor * 0.94 + level * 0.06
             r.pre = [...r.pre.slice(-(PREROLL_CHUNKS - 1)), data]
             r.idle += dt
             if (r.idle > IDLE_TIMEOUT_S) r.idle = 0
@@ -507,7 +561,7 @@ export function useVoiceChat({ onTranscript, onError }: Options) {
         }
         r.chunks.push(data)
         r.total += dt
-        r.silent = level > START_RMS * 0.6 ? 0 : r.silent + dt
+        r.silent = level > startThresh * 0.65 ? 0 : r.silent + dt
         if (r.silent >= END_SILENCE_S || r.total >= MAX_UTTERANCE_S) {
           void finishUtterance(ctx.sampleRate)
         }
@@ -535,7 +589,8 @@ export function useVoiceChat({ onTranscript, onError }: Options) {
       const gen = ++speakGen.current
       stopRecognition()
       setState('speaking')
-      resetRec()
+      resetRec(true)
+      rec.current.speakStartedAt = Date.now()
 
       const useBrowser =
         prefsRef.current.ttsEngine === 'browser' &&
@@ -624,4 +679,102 @@ export function useVoiceChat({ onTranscript, onError }: Options) {
     effectiveStt,
     sttFallback,
   }
+}
+
+/** Standalone sentence-chunked playback for replaying individual AI messages. */
+export function useSpeakMessage(onError?: (message: string) => void) {
+  const [isPlaying, setIsPlaying] = useState(false)
+  const genRef = useRef(0)
+  const audioRef = useRef<HTMLAudioElement | null>(null)
+
+  const stop = useCallback(() => {
+    genRef.current++
+    if (typeof window !== 'undefined' && typeof speechSynthesis !== 'undefined') {
+      speechSynthesis.cancel()
+    }
+    const a = audioRef.current
+    if (a) {
+      a.pause()
+      a.src = ''
+      audioRef.current = null
+    }
+    setIsPlaying(false)
+  }, [])
+
+  const speak = useCallback(
+    async (rawMarkdown: string) => {
+      const clean = speakableText(rawMarkdown)
+      const sentences = splitSentences(clean)
+      if (!sentences.length) return
+      stop()
+      const gen = ++genRef.current
+      setIsPlaying(true)
+      const p = loadPrefs()
+      const useBrowser =
+        p.ttsEngine === 'browser' &&
+        typeof window !== 'undefined' &&
+        typeof speechSynthesis !== 'undefined'
+
+      if (useBrowser) {
+        const voice = pickBrowserVoice(speechSynthesis.getVoices(), p.browserVoice)
+        for (const s of sentences) {
+          if (gen !== genRef.current) return
+          await new Promise<void>((resolve) => {
+            const u = new SpeechSynthesisUtterance(s)
+            if (voice) u.voice = voice
+            u.onend = () => resolve()
+            u.onerror = () => resolve()
+            speechSynthesis.speak(u)
+          })
+          if (gen !== genRef.current) return
+        }
+        if (gen === genRef.current) setIsPlaying(false)
+        return
+      }
+
+      const synth = (s: string) =>
+        apiClient
+          .post(
+            '/voice/speak',
+            { text: s, voice: p.sarvamVoice, language: p.sarvamLanguage },
+            { responseType: 'blob' }
+          )
+          .then((r) => URL.createObjectURL(r.data as Blob))
+      let next: Promise<string> = synth(sentences[0])
+      try {
+        for (let i = 0; i < sentences.length; i++) {
+          const url = await next
+          if (gen !== genRef.current) {
+            URL.revokeObjectURL(url)
+            return
+          }
+          if (i + 1 < sentences.length) next = synth(sentences[i + 1])
+          await new Promise<void>((resolve) => {
+            const a = new Audio(url)
+            audioRef.current = a
+            const done = () => {
+              URL.revokeObjectURL(url)
+              resolve()
+            }
+            a.onended = done
+            a.onerror = done
+            a.onpause = done
+            a.play().catch(done)
+          })
+          if (gen !== genRef.current) return
+        }
+      } catch {
+        onError?.('Could not read the message aloud')
+      }
+      if (gen === genRef.current) {
+        audioRef.current = null
+        setIsPlaying(false)
+      }
+    },
+    [onError, stop]
+  )
+
+  useEffect(() => stop, [stop])
+
+  return { isPlaying, speak, stop }
 }
