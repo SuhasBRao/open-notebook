@@ -38,6 +38,11 @@ if (-not (Test-NetConnection -ComputerName 127.0.0.1 -Port 8000 -InformationLeve
     wsl -d Ubuntu -- docker start on-surrealdb | Out-Null
 }
 
+if ($Portless -and -not $env:API_URL) {
+    # Proxy /api/* through Next.js rewrites so HTTPS .localhost doesn't hit plain-HTTP :5055.
+    $env:API_URL = '/api'
+}
+
 $procs = @()
 $procs += Start-Process $py -ArgumentList 'run_api.py' -WorkingDirectory $root `
     -RedirectStandardOutput logs\api.out -RedirectStandardError logs\api.err -WindowStyle Hidden -PassThru
