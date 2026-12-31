@@ -40,8 +40,9 @@ The chat composer has a microphone button and a voice settings button. Click the
 
 Two engines are supported and persisted in `localStorage` (`open-notebook.voice-prefs`):
 
-- **Browser (default, free):** Uses `speechSynthesis` for native-English output—preferring Edge `Online (Natural)` neural voices (`Aria`, `Jenny`, `Guy`, `Sonia`, `Ryan`) and listing all available English voices at runtime—and browser `SpeechRecognition` for listening (falls back to Sarvam STT automatically if unsupported or blocked).
-- **Sarvam:** Uses `POST /api/voice/transcribe` (`saaras:v4`) and `POST /api/voice/speak` (`bulbul:v4-flash`), with a Sarvam speaker and language selector (`speaker@language` forwarded by `scripts/sarvam_openai_shim.py`).
+- **Browser (default, free):** Uses `speechSynthesis` for native-English output—preferring Edge `Online (Natural)` neural voices (`Aria`, `Jenny`, `Guy`, `Sonia`, `Ryan`) and listing all available English voices at runtime—and browser `SpeechRecognition` for listening (falls back to free **Local Whisper** automatically if unsupported or blocked, never to paid Sarvam).
+- **Local Whisper (free, offline):** `scripts/sarvam_openai_shim.py` runs `faster-whisper` (`LOCAL_WHISPER_MODEL`, default `base` INT8 on CPU) on `/v1/audio/transcriptions` when `model` is `whisper-local` (or anything other than `saaras*`/`sarvam*`). The model (~145 MB) is downloaded lazily on the first non-browser transcription call and cached locally. Set `whisper-local` as the default `speech_to_text` model in Manage > Models so audio/video source ingestion also stays free.
+- **Sarvam (opt-in):** Uses `POST /api/voice/transcribe` (`saaras:v4`) and `POST /api/voice/speak` (`bulbul:v4-flash`), with a Sarvam speaker and language selector (`speaker@language` forwarded by `scripts/sarvam_openai_shim.py`).
 
 Capture, VAD, `SpeechRecognition` turn-taking, and sentence-chunked playback live in `frontend/src/lib/hooks/use-voice-chat.ts` (following OpenUltron's silence-based end-of-turn, sentence-chunked playback, and browser voice picking).
 

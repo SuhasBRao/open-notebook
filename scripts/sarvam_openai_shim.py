@@ -3,29 +3,40 @@
 * /v1/chat/completions, /v1/models -> the local Copilot OpenAI wrapper. Unsupported
   sampling/token parameters that Open Notebook always sends (temperature,
   max_completion_tokens, ...) are stripped because the wrapper rejects them with 400.
-* /v1/audio/transcriptions -> Sarvam speech-to-text.
+* /v1/audio/transcriptions -> local faster-whisper (free, default) or Sarvam STT (when model starts with saaras/sarvam).
 * /v1/audio/speech -> Sarvam text-to-speech.
 * /v1/embeddings -> Sarvam EmbeddingGemma 2 (adds the required task prefix).
 
 Configuration (environment, normally from the git-ignored .env):
   COPILOT_WRAPPER_BASE_URL  default http://127.0.0.1:3100/v1
   COPILOT_WRAPPER_API_KEY   wrapper-only key
-  SARVAM_API_KEY            required only for the audio routes
-  SARVAM_STT_MODEL (saaras:v4), SARVAM_TTS_MODEL (bulbul:v4-flash),
-  SARVAM_TTS_LANGUAGE (en-IN), SARVAM_TTS_SPEAKER (shubh_en_narration),
-  SARVAM_EMBED_MODEL (embeddinggemma-2), SARVAM_EMBED_PREFIX (auto|query|document|none)
+  SARVAM_API_KEY            required for Sarvam STT/TTS/embeddings
+  LOCAL_WHISPER_MODEL (base), SARVAM_STT_MODEL (saaras:v4),
+  SARVAM_TTS_MODEL (bulbul:v4-flash), SARVAM_TTS_LANGUAGE (en-IN),
+  SARVAM_TTS_SPEAKER (shubh_en_narration), SARVAM_EMBED_MODEL (embeddinggemma-2),
+  SARVAM_EMBED_PREFIX (auto|query|document|none)
 Run: python scripts/sarvam_openai_shim.py   (listens on 127.0.0.1:3200)
 """
 
+import asyncio
 import base64
 import io
 import os
+import tempfile
+import threading
 import wave
 
 import httpx
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+
+try:
+    import truststore
+
+    truststore.inject_into_ssl()
+except ImportError:
+    pass
 
 WRAPPER_URL = os.getenv("COPILOT_WRAPPER_BASE_URL", "http://127.0.0.1:3100/v1").rstrip(
     "/"
@@ -116,6 +127,75 @@ def _split_wav(data: bytes) -> list[bytes] | None:
         return None
 
 
+_whisper_model = None
+_whisper_lock = threading.Lock()
+
+
+def _get_whisper_model():
+    global _whisper_model
+    if _whisper_model is None:
+        with _whisper_lock:
+            if _whisper_model is None:
+                import av
+                from faster_whisper import WhisperModel
+
+                # av >= 16 removed metadata_errors, which faster-whisper passes.
+                orig_open = av.open
+
+                def _compat_open(*args, **kwargs):
+                    try:
+                        return orig_open(*args, **kwargs)
+                    except TypeError:
+                        kwargs.pop("metadata_errors", None)
+                        return orig_open(*args, **kwargs)
+
+                av.open = _compat_open
+                model_name = os.getenv("LOCAL_WHISPER_MODEL", "base")
+                _whisper_model = WhisperModel(
+                    model_name, device="cpu", compute_type="int8"
+                )
+    return _whisper_model
+
+
+def _transcribe_local_whisper(data: bytes, filename: str, language: str) -> str:
+    lang = language.split("-")[0].strip().lower() if language else None
+    model = _get_whisper_model()
+    try:
+        with wave.open(io.BytesIO(data)) as w:
+            if (
+                w.getframerate() == 16000
+                and w.getsampwidth() == 2
+                and w.getnchannels() == 1
+            ):
+                import numpy as np
+
+                audio = (
+                    np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(
+                        np.float32
+                    )
+                    / 32768.0
+                )
+                segments, _ = model.transcribe(
+                    audio, language=lang or None, vad_filter=True
+                )
+                return " ".join(s.text.strip() for s in segments if s.text.strip())
+    except (wave.Error, EOFError):
+        pass
+
+    suffix = os.path.splitext(filename or "")[1] or ".wav"
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+    try:
+        tmp.write(data)
+        tmp.close()
+        segments, _ = model.transcribe(tmp.name, language=lang or None, vad_filter=True)
+        return " ".join(s.text.strip() for s in segments if s.text.strip())
+    finally:
+        try:
+            os.unlink(tmp.name)
+        except OSError:
+            pass
+
+
 @app.post("/v1/audio/transcriptions")
 async def transcribe(
     file: UploadFile = File(...),
@@ -123,8 +203,14 @@ async def transcribe(
     language: str = Form(""),
     prompt: str = Form(""),
 ):
-    headers = _sarvam_headers()
     data = await file.read()
+    if not model.lower().startswith(("saaras", "sarvam")):
+        text = await asyncio.to_thread(
+            _transcribe_local_whisper, data, file.filename or "audio.wav", language
+        )
+        return {"text": text}
+
+    headers = _sarvam_headers()
     clips = _split_wav(data) or [data]
     lang = language
     if lang and "-" not in lang:

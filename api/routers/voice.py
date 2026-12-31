@@ -14,7 +14,7 @@ from fastapi.responses import Response
 from loguru import logger
 from pydantic import BaseModel, Field
 
-from open_notebook.ai.models import ModelManager
+from open_notebook.ai.models import Model, ModelManager
 
 router = APIRouter()
 
@@ -27,17 +27,32 @@ class SpeakRequest(BaseModel):
     language: Optional[str] = None
 
 
+async def _resolve_stt_model(engine: Optional[str]):
+    mgr = ModelManager()
+    if engine in {"whisper", "sarvam"}:
+        all_models = await Model.get_all()
+        needle = "saaras" if engine == "sarvam" else "whisper"
+        for m in all_models:
+            if m.type == "speech_to_text" and needle in m.name.lower() and m.id:
+                resolved = await mgr.get_model(m.id)
+                if resolved:
+                    return resolved
+    return await mgr.get_speech_to_text()
+
+
 @router.post("/voice/transcribe")
 async def transcribe(
-    file: UploadFile = File(...), language: Optional[str] = Form(None)
+    file: UploadFile = File(...),
+    language: Optional[str] = Form(None),
+    engine: Optional[str] = Form(None),
 ):
-    """Transcribe a short recorded clip with the default speech-to-text model."""
+    """Transcribe a short recorded clip with the selected or default STT model."""
     data = await file.read()
     if not data:
         raise HTTPException(status_code=400, detail="Empty audio")
     if len(data) > MAX_AUDIO_BYTES:
         raise HTTPException(status_code=413, detail="Audio too large")
-    model = await ModelManager().get_speech_to_text()
+    model = await _resolve_stt_model(engine)
     if not model:
         raise HTTPException(
             status_code=400, detail="No default speech-to-text model configured"

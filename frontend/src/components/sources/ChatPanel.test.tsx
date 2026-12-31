@@ -339,8 +339,11 @@ describe('ChatPanel voice settings', () => {
 
     const slider = screen.getByLabelText('Mic sensitivity') as HTMLInputElement
     fireEvent.change(slider, { target: { value: '25' } })
+    const sttSelect = screen.getByLabelText('Listening engine') as HTMLSelectElement
+    fireEvent.change(sttSelect, { target: { value: 'whisper' } })
     const savedAfterSlider = JSON.parse(window.localStorage.getItem('open-notebook.voice-prefs') || '{}')
     expect(savedAfterSlider.vadSensitivity).toBe(25)
+    expect(savedAfterSlider.sttEngine).toBe('whisper')
   })
 })
 

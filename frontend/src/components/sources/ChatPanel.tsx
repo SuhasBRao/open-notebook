@@ -30,6 +30,7 @@ import {
   SARVAM_VOICES,
   SARVAM_LANGUAGES,
   type VoiceEngine,
+  type SttEngine,
 } from '@/lib/hooks/use-voice-chat'
 
 interface NotebookContextStats {
@@ -372,7 +373,7 @@ function ChatComposer({
       {voiceActive && (
         <p className="text-xs text-muted-foreground" role="status">
           {{ listening: 'Listening… just speak', hearing: 'Hearing you…', transcribing: 'Transcribing…', thinking: 'Thinking…', speaking: 'Speaking — talk to interrupt', off: '' }[voice.state]}
-          {voice.effectiveStt === 'sarvam' && voice.prefs.sttEngine === 'browser' ? ' (Sarvam STT fallback)' : ''}
+          {voice.effectiveStt === 'whisper' && voice.prefs.sttEngine === 'browser' ? ' (Local Whisper fallback)' : ''}
         </p>
       )}
 
@@ -396,18 +397,19 @@ function ChatComposer({
               <select
                 aria-label="Listening engine"
                 value={voice.effectiveStt}
-                onChange={(e) => voice.updatePrefs({ sttEngine: e.target.value as VoiceEngine })}
+                onChange={(e) => voice.updatePrefs({ sttEngine: e.target.value as SttEngine })}
                 className="w-full h-7 rounded border bg-background px-2 text-xs"
               >
                 <option value="browser" disabled={!voice.browserSttSupported}>
-                  {voice.browserSttSupported ? 'Browser (free)' : 'Browser (unsupported)'}
+                  {voice.browserSttSupported ? 'Browser (free, default)' : 'Browser (unsupported)'}
                 </option>
-                <option value="sarvam">Sarvam (saaras:v4)</option>
+                <option value="whisper">Local Whisper (free, offline)</option>
+                <option value="sarvam">Sarvam (saaras:v4, paid)</option>
               </select>
             </label>
           </div>
 
-          {voice.prefs.ttsEngine === 'browser' ? (
+          {voice.prefs.ttsEngine === 'browser' && (
             <label className="space-y-1 block">
               <span className="text-muted-foreground block">Browser voice</span>
               <select
@@ -424,7 +426,9 @@ function ChatComposer({
                 ))}
               </select>
             </label>
-          ) : (
+          )}
+
+          {(voice.prefs.ttsEngine === 'sarvam' || voice.effectiveStt === 'sarvam') && (
             <div className="grid grid-cols-2 gap-2">
               <label className="space-y-1">
                 <span className="text-muted-foreground block">Sarvam voice</span>

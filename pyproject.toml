@@ -49,6 +49,8 @@ dependencies = [
     "numpy>=2.4.1",
     "pycountry>=26.2.16",
     "babel>=2.18.0",
+    "faster-whisper>=1.2.1",
+    "truststore>=0.10.5",
 ]
 
 [tool.setuptools]

@@ -5,10 +5,11 @@ import apiClient from '@/lib/api/client'
 
 export type VoiceState = 'off' | 'listening' | 'hearing' | 'transcribing' | 'thinking' | 'speaking'
 export type VoiceEngine = 'browser' | 'sarvam'
+export type SttEngine = 'browser' | 'whisper' | 'sarvam'
 
 export interface VoicePreferences {
   ttsEngine: VoiceEngine
-  sttEngine: VoiceEngine
+  sttEngine: SttEngine
   browserVoice: string
   sarvamVoice: string
   sarvamLanguage: string
@@ -249,9 +250,11 @@ export function useVoiceChat({ onTranscript, onError }: Options) {
 
   const [browserSttSupported] = useState<boolean>(() => Boolean(getSpeechRecognitionCtor()))
   const [sttFallback, setSttFallback] = useState(false)
-  const effectiveStt: VoiceEngine =
-    prefs.sttEngine === 'browser' && browserSttSupported && !sttFallback ? 'browser' : 'sarvam'
-  const effectiveSttRef = useRef<VoiceEngine>(effectiveStt)
+  const effectiveStt: SttEngine =
+    prefs.sttEngine === 'browser' && (!browserSttSupported || sttFallback)
+      ? 'whisper'
+      : prefs.sttEngine
+  const effectiveSttRef = useRef<SttEngine>(effectiveStt)
   useEffect(() => {
     effectiveSttRef.current = effectiveStt
   }, [effectiveStt])
@@ -378,7 +381,7 @@ export function useVoiceChat({ onTranscript, onError }: Options) {
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'network') {
         setSttFallback(true)
         stopRecognition()
-        cbRef.current.onError?.('Browser speech recognition unavailable — switched to Sarvam STT')
+        cbRef.current.onError?.('Browser speech recognition unavailable — switched to free Local Whisper')
         if (stateRef.current === 'hearing') setState('listening')
       }
     }
@@ -438,7 +441,9 @@ export function useVoiceChat({ onTranscript, onError }: Options) {
       try {
         const form = new FormData()
         form.append('file', encodeWav(chunks, rate), 'speech.wav')
-        const lang = prefsRef.current.ttsEngine === 'sarvam' ? prefsRef.current.sarvamLanguage : ''
+        const sttChoice = effectiveSttRef.current === 'sarvam' ? 'sarvam' : 'whisper'
+        form.append('engine', sttChoice)
+        const lang = sttChoice === 'sarvam' ? prefsRef.current.sarvamLanguage : ''
         if (lang) form.append('language', lang)
         const { data } = await apiClient.post<{ text: string }>('/voice/transcribe', form)
         const text = (data.text || '').trim()
